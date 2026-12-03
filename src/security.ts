@@ -3,6 +3,7 @@ import * as Crypto from 'expo-crypto';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { sha256, toHex, utf8 } from './logic/sha256';
 
 const PIN_KEY = 'elrond.pin';
 
@@ -20,7 +21,17 @@ async function setSecret(value: string): Promise<void> {
 }
 
 async function hash(salt: string, pin: string): Promise<string> {
+  // Navigateur sur une adresse non sécurisée (http://IP-du-NAS) : pas de crypto.subtle, calcul en JavaScript.
+  if (Platform.OS === 'web') return toHex(sha256(utf8(`${salt}:${pin}`)));
   return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `${salt}:${pin}`);
+}
+
+/** Sel aléatoire. Navigateur : `crypto.getRandomValues` marche sans HTTPS, pas `randomUUID`. */
+function newSalt(): string {
+  if (Platform.OS !== 'web') return Crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return toHex(bytes);
 }
 
 export function isValidPinFormat(pin: string): boolean {
@@ -30,7 +41,7 @@ export function isValidPinFormat(pin: string): boolean {
 /** Enregistre le code d'accès (seule son empreinte salée est conservée). */
 export async function setPin(pin: string): Promise<void> {
   if (!isValidPinFormat(pin)) throw new Error(`Le code doit faire ${PIN_LENGTH} chiffres.`);
-  const salt = Crypto.randomUUID();
+  const salt = newSalt();
   await setSecret(`${salt}:${await hash(salt, pin)}`);
 }
 
@@ -76,7 +87,7 @@ export async function authenticateWithBiometrics(reason: string): Promise<boolea
 /** Empreinte salée d'un code (ex. code du second parent), à garder à la place du code lui-même. */
 export async function createSecret(pin: string): Promise<string> {
   if (!isValidPinFormat(pin)) throw new Error(`Le code doit faire ${PIN_LENGTH} chiffres.`);
-  const salt = Crypto.randomUUID();
+  const salt = newSalt();
   return `${salt}:${await hash(salt, pin)}`;
 }
 
